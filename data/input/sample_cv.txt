@@ -1,0 +1,16 @@
+Hamza Bhatti
+
+Email: hamza@example.com
+Phone: +92 300 1234567
+
+Education:
+BS Computer Science
+
+Experience:
+Worked on Python-based AI applications.
+
+Skills:
+Python, NLP, Machine Learning, SQL
+
+Projects:
+Developed an NLP-based text classification system.
