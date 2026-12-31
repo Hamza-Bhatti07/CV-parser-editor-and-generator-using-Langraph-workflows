@@ -1,4 +1,4 @@
-from typing import TypedDict
+from typing import TypedDict, Literal
 from pydantic import BaseModel, Field
 
 
@@ -44,3 +44,142 @@ class CVState(TypedDict):
     extraction_draft: CVExtraction | None
     is_valid: bool
     errors: list[str]
+    
+
+class CVIssue(BaseModel):
+    section: str
+    issue: str
+    severity: Literal["low", "medium", "high"]
+
+
+class CVAnalysis(BaseModel):
+    overall_score: int = Field(ge=0, le=100)
+    strengths: list[str] = Field(default_factory=list)
+    issues: list[CVIssue] = Field(default_factory=list)
+
+
+class CVSuggestion(BaseModel):
+    section: str
+
+    original_text: str | None = None
+
+    suggested_text: str
+
+    reason: str
+
+    supporting_evidence: str | None = None
+
+    requires_confirmation: bool = False
+
+
+class CVEditReport(BaseModel):
+    analysis: CVAnalysis
+    suggestions: list[CVSuggestion] = Field(default_factory=list)
+    
+class CVSuggestions(BaseModel):
+    suggestions: list[CVSuggestion] = Field(default_factory=list)    
+
+class JobRequirements(BaseModel):
+    job_title: str | None = None
+
+    required_skills: list[str] = Field(
+        default_factory=list
+    )
+
+    preferred_skills: list[str] = Field(
+        default_factory=list
+    )
+
+    responsibilities: list[str] = Field(
+        default_factory=list
+    )
+
+    qualifications: list[str] = Field(
+        default_factory=list
+    )
+
+
+class SkillEvidence(BaseModel):
+    skill: str
+
+    evidence: str
+
+
+class ExperienceEvidence(BaseModel):
+    requirement: str
+
+    evidence: str
+
+
+class JobMatchAssessment(BaseModel):
+    matched_required_skills: list[SkillEvidence] = Field(
+        default_factory=list
+    )
+
+    missing_required_skills: list[str] = Field(
+        default_factory=list
+    )
+
+    matched_preferred_skills: list[SkillEvidence] = Field(
+        default_factory=list
+    )
+
+    missing_preferred_skills: list[str] = Field(
+        default_factory=list
+    )
+
+    relevant_experience: list[ExperienceEvidence] = Field(
+        default_factory=list
+    )
+
+    gaps: list[str] = Field(
+        default_factory=list
+    )
+
+    recommendations: list[str] = Field(
+        default_factory=list
+    )
+
+
+class JobMatchReport(BaseModel):
+    job_title: str | None = None
+
+    compatibility_score: int = Field(
+        ge=0,
+        le=100
+    )
+
+    required_skill_coverage: float = Field(
+        ge=0,
+        le=100
+    )
+
+    preferred_skill_coverage: float = Field(
+        ge=0,
+        le=100
+    )
+
+    assessment: JobMatchAssessment
+    
+class GeneratedExperience(BaseModel):
+    job_title: str | None = None
+    company: str | None = None
+    bullets: list[str] = Field(default_factory=list)
+
+
+class GeneratedProject(BaseModel):
+    name: str | None = None
+    bullets: list[str] = Field(default_factory=list)
+    technologies: list[str] = Field(default_factory=list)
+
+
+class CVGeneratedContent(BaseModel):
+    professional_summary: str | None = None
+
+    work_experience: list[GeneratedExperience] = Field(
+        default_factory=list
+    )
+
+    projects: list[GeneratedProject] = Field(
+        default_factory=list
+    )
