@@ -15,6 +15,7 @@ from app.services.cv_document_generator import (
 
 class CVApprovalState(TypedDict):
     cv_data: CVExtraction
+    raw_cv: str | None
     generated_content: CVGeneratedContent
 
     approval_status: Literal[
@@ -112,15 +113,23 @@ def revise_content(state: CVApprovalState):
     CANDIDATE INFORMATION:
     {state["cv_data"].model_dump_json(indent=2)}
 
+    ORIGINAL SOURCE CV (authoritative fact-check source):
+    {state.get("raw_cv") or "Not supplied; use structured candidate information only."}
+
     REVIEWER FEEDBACK:
     {state["reviewer_feedback"]}
 
     IMPORTANT RULES:
     1. Do not invent skills, experience, projects, or achievements.
     2. Only use information supported by the candidate information.
-    3. Apply the reviewer's requested changes where factually supported.
-    4. Preserve existing factual details.
-    5. Return the complete revised CV content.
+    3. Preserve all contact links, education details, skill groups,
+       experience/project entries and bullets, certifications, honors,
+       coursework, activities, languages, and additional sections.
+    4. Keep every source item and its meaning; do not omit a section or
+       alter a fact to satisfy stylistic feedback.
+    5. Apply the reviewer's requested changes where factually supported.
+    6. Preserve existing factual details.
+    7. Return the complete revised CV content.
     """
 
     revised_content = generate_structured_response(

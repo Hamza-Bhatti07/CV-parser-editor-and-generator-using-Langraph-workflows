@@ -13,6 +13,8 @@ from app.workflows.workflow_manager import (
     match_cv_to_job,
     start_cv_approval,
     resume_cv_approval,
+    accept_cv_suggestion,
+    revise_cv_suggestion,
 )
 
 from app.services.cv_storage import (
@@ -20,12 +22,7 @@ from app.services.cv_storage import (
     list_saved_cvs,
     load_cv,
 )
-
-from app.services.cv_edit_service import (
-    apply_cv_suggestions,
-    replace_unique_text,
-)
-
+from app.schemas.cv_schema import CVExtraction
 
 # --------------------------------------------------
 # PAGE CONFIGURATION
@@ -101,6 +98,8 @@ DEFAULT_SESSION_STATE = {
     "editor_result": None,
     "editor_run_id": 0,
     "editor_saved": False,
+    "editor_suggestion_status": {},
+    "editor_revising_index": None,
 
     # CV Approval
     "approval_thread_id": None,
@@ -145,14 +144,15 @@ def display_json(value):
     st.json(make_serializable(value))
 
 
-def require_cv():
+def require_cv() -> CVExtraction | None:
     """Ensure that a CV is loaded before running a workflow."""
 
-    if st.session_state.cv_data is None:
+    cv_data = st.session_state.cv_data
+    if cv_data is None:
         st.warning("Please upload and parse a CV first.")
-        return False
+        return None
 
-    return True
+    return CVExtraction.model_validate(cv_data)
 
 
 def reset_editor_state():
@@ -160,6 +160,8 @@ def reset_editor_state():
 
     st.session_state.editor_result = None
     st.session_state.editor_saved = False
+    st.session_state.editor_suggestion_status = {}
+    st.session_state.editor_revising_index = None
     st.session_state.editor_run_id += 1
 
 
@@ -190,6 +192,33 @@ def get_value(obj, key, default=None):
         return obj.get(key, default)
 
     return getattr(obj, key, default)
+
+
+def save_accepted_editor_suggestion(index, suggestion):
+    """Apply one accepted suggestion and make its CV the active version."""
+
+    updated_cv = accept_cv_suggestion(
+        st.session_state.cv_data,
+        st.session_state.raw_cv or "",
+        suggestion,
+    )
+    if (
+        updated_cv.model_dump(mode="json")
+        == st.session_state.cv_data.model_dump(mode="json")
+    ):
+        raise ValueError(
+            "The suggestion did not produce a CV change, so nothing was saved."
+        )
+
+    cv_id = save_cv(
+        updated_cv,
+        st.session_state.raw_cv or "",
+    )
+    st.session_state.cv_data = updated_cv
+    st.session_state.cv_id = cv_id
+    st.session_state.editor_saved = True
+    st.session_state.editor_suggestion_status[index] = "accepted"
+    reset_approval_state()
 
 
 # --------------------------------------------------
@@ -416,7 +445,8 @@ elif page == "CV Editor":
 
     st.title("CV Editor")
 
-    if require_cv():
+    cv_data = require_cv()
+    if cv_data is not None:
 
         st.write(
             "Analyze your CV, review AI-generated suggestions, "
@@ -438,7 +468,7 @@ elif page == "CV Editor":
                 with st.spinner("Analyzing your CV..."):
 
                     result = edit_cv(
-                        st.session_state.cv_data,
+                        cv_data,
                         st.session_state.raw_cv,
                     )
 
@@ -447,6 +477,8 @@ elif page == "CV Editor":
                 st.session_state.editor_run_id += 1
 
                 st.session_state.editor_saved = False
+                st.session_state.editor_suggestion_status = {}
+                st.session_state.editor_revising_index = None
 
                 st.success("CV analysis completed!")
 
@@ -573,8 +605,6 @@ elif page == "CV Editor":
 
             st.subheader("Suggested Improvements")
 
-            accepted_suggestions = []
-
             if not suggestions:
 
                 st.info(
@@ -623,239 +653,158 @@ elif page == "CV Editor":
                         f"**Suggestion {index + 1}: {section}**"
                     )
 
-                    # --------------------------------------
-                    # AUTOMATIC TEXT REPLACEMENT
-                    # --------------------------------------
+                    st.markdown("**Original text / recommendation**")
+                    st.write(original_text or suggested_text)
 
                     if original_text:
-
-                        st.markdown("**Original text**")
-
-                        st.write(original_text)
-
                         st.markdown("**Suggested improvement**")
-
                         st.write(suggested_text)
-
-                        st.markdown("**Reason**")
-
-                        st.write(reason)
-
-                        if supporting_evidence:
-
-                            st.caption(
-                                f"Supporting evidence: "
-                                f"{supporting_evidence}"
-                            )
-
-                        decision = st.radio(
-                            "Choose a decision",
-                            options=("Accept", "Revise", "Reject"),
-                            horizontal=True,
-                            key=(
-                                f"decision_{st.session_state.editor_run_id}_"
-                                f"{index}"
-                            ),
-                        )
-
-                        suggestion_to_apply = suggestion
-
-                        if decision == "Revise":
-                            revised_text = st.text_area(
-                                "Revise the replacement",
-                                value=suggested_text,
-                                key=(
-                                    f"revision_{st.session_state.editor_run_id}_"
-                                    f"{index}"
-                                ),
-                            )
-
-                            if revised_text.strip():
-                                suggestion_to_apply = suggestion.model_copy(
-                                    update={"suggested_text": revised_text.strip()}
-                                )
-                            else:
-                                st.warning("Enter revised text before applying.")
-
-                        confirmed = True
-
-                        if requires_confirmation:
-
-                            st.warning(
-                                "This replacement requires factual "
-                                "verification before it can be applied."
-                            )
-
-                            confirmed = st.checkbox(
-                                "I confirm that this replacement is accurate.",
-                                key=(
-                                    f"confirm_{st.session_state.editor_run_id}_"
-                                    f"{index}"
-                                ),
-                            )
-
-                        if decision == "Accept" and confirmed:
-                            accepted_suggestions.append(suggestion)
-                        elif (
-                            decision == "Revise"
-                            and confirmed
-                            and suggestion_to_apply.suggested_text.strip()
-                        ):
-                            accepted_suggestions.append(suggestion_to_apply)
-
-                    # --------------------------------------
-                    # MANUAL RECOMMENDATION
-                    # --------------------------------------
-
                     else:
-
                         st.info(
-                            "Manual recommendation — additional "
-                            "information is required."
+                            "Manual recommendation — accepting asks AI to "
+                            "apply only the evidence-supported change."
                         )
 
-                        st.markdown("**Recommendation**")
+                    st.markdown("**Reason**")
+                    st.write(reason)
 
-                        st.write(suggested_text)
+                    if supporting_evidence:
+                        st.caption(f"Supporting evidence: {supporting_evidence}")
 
-                        st.markdown("**Reason**")
-
-                        st.write(reason)
-
-                        if supporting_evidence:
-
-                            st.caption(
-                                f"Supporting evidence: "
-                                f"{supporting_evidence}"
-                            )
-
-                        decision = st.radio(
-                            "Choose a decision",
-                            options=("Accept", "Revise", "Reject"),
-                            horizontal=True,
-                            key=(
-                                f"manual_decision_{st.session_state.editor_run_id}_"
-                                f"{index}"
-                            ),
-                        )
-
-                        if decision == "Revise":
-                            st.text_area(
-                                "Revise the recommendation",
-                                value=suggested_text,
-                                key=(
-                                    f"manual_revision_{st.session_state.editor_run_id}_"
-                                    f"{index}"
-                                ),
-                            )
-
-                        st.caption(
-                            "Manual recommendations cannot change the CV "
-                            "automatically. Accept it for follow-up, revise it, "
-                            "or reject it."
-                        )
-
-            # --------------------------------------------------
-            # APPLY ACCEPTED SUGGESTIONS
-            # --------------------------------------------------
-
-            st.divider()
-
-            if st.button(
-                "Apply Accepted Suggestions",
-                type="primary",
-                use_container_width=True,
-            ):
-
-                if not accepted_suggestions:
-
-                    st.info(
-                        "There are no accepted automatic text replacements. "
-                        "Manual recommendations require additional information."
+                    decision_status = st.session_state.editor_suggestion_status.get(
+                        index,
+                        "pending",
                     )
 
-                else:
+                    if decision_status != "pending":
+                        st.success(f"Decision saved: {decision_status.title()}")
+                        continue
 
-                    try:
+                    if requires_confirmation:
+                        confirmed = st.checkbox(
+                            "I confirm this suggestion is factually accurate.",
+                            key=(
+                                f"confirm_{st.session_state.editor_run_id}_"
+                                f"{index}"
+                            ),
+                        )
+                    else:
+                        confirmed = True
 
-                        with st.spinner(
-                            "Applying and saving accepted improvements..."
+                    revising = (
+                        st.session_state.editor_revising_index == index
+                    )
+
+                    if revising:
+                        with st.form(
+                            key=(
+                                f"revision_form_{st.session_state.editor_run_id}_"
+                                f"{index}"
+                            )
                         ):
-
-                            updated_cv, applied, skipped = (
-                                apply_cv_suggestions(
-                                    st.session_state.cv_data,
-                                    accepted_suggestions,
-                                )
+                            revision_feedback = st.text_area(
+                                "How should this suggestion change?",
+                                placeholder=(
+                                    "Describe the correction or wording you want. "
+                                    "AI will re-check it against your CV."
+                                ),
+                                key=(
+                                    f"revision_feedback_"
+                                    f"{st.session_state.editor_run_id}_{index}"
+                                ),
+                            )
+                            submit_revision = st.form_submit_button(
+                                "Submit revision for AI review",
+                                type="primary",
                             )
 
-                            if applied:
-
-                                updated_raw_cv = st.session_state.raw_cv or ""
-                                raw_replacements_applied = 0
-
-                                for accepted in accepted_suggestions:
-                                    original = accepted.original_text
-                                    replacement = accepted.suggested_text
-
-                                    if original and replacement:
-                                        updated_raw_cv, replaced = (
-                                            replace_unique_text(
-                                                updated_raw_cv,
-                                                original,
-                                                replacement,
-                                            )
-                                        )
-                                        if replaced:
-                                            raw_replacements_applied += 1
-
-                                if (
-                                    not updated_raw_cv
-                                    or len(applied) != len(accepted_suggestions)
-                                    or raw_replacements_applied != len(accepted_suggestions)
-                                ):
-                                    updated_raw_cv = updated_cv.model_dump_json(indent=2)
-
-                                new_cv_id = save_cv(
-                                    updated_cv,
-                                    updated_raw_cv,
-                                )
-
-                                st.session_state.cv_data = updated_cv
-
-                                st.session_state.raw_cv = updated_raw_cv
-
-                                st.session_state.cv_id = new_cv_id
-
-                                st.session_state.editor_saved = True
-
-                                st.success(
-                                    f"Successfully applied and saved "
-                                    f"{len(applied)} suggestion(s)."
-                                )
-
+                        if submit_revision:
+                            if not revision_feedback.strip():
+                                st.warning("Enter revision instructions first.")
                             else:
+                                try:
+                                    with st.spinner(
+                                        "Re-checking your revision against the CV..."
+                                    ):
+                                        revised = revise_cv_suggestion(
+                                            cv_data,
+                                            st.session_state.raw_cv or "",
+                                            suggestion,
+                                            revision_feedback,
+                                        )
+                                    result["suggestions"][index] = revised
+                                    st.session_state.editor_suggestion_status[
+                                        index
+                                    ] = "pending"
+                                    st.session_state.editor_revising_index = None
+                                    st.session_state.editor_run_id += 1
+                                    st.success(
+                                        "AI returned a revised suggestion. "
+                                        "Review it and choose Accept or Reject."
+                                    )
+                                    st.rerun()
+                                except Exception as error:
+                                    st.error(f"Could not revise suggestion: {error}")
+                    else:
+                        accept_col, revise_col, reject_col = st.columns(3)
 
-                                st.warning(
-                                    "No changes were applied, so no new "
-                                    "CV was saved."
+                        with accept_col:
+                            accept_clicked = st.button(
+                                "Accept",
+                                key=(
+                                    f"accept_{st.session_state.editor_run_id}_"
+                                    f"{index}"
+                                ),
+                                disabled=not confirmed,
+                                use_container_width=True,
+                            )
+
+                        with revise_col:
+                            revise_clicked = st.button(
+                                "Revise",
+                                key=(
+                                    f"revise_{st.session_state.editor_run_id}_"
+                                    f"{index}"
+                                ),
+                                use_container_width=True,
+                            )
+
+                        with reject_col:
+                            reject_clicked = st.button(
+                                "Reject",
+                                key=(
+                                    f"reject_{st.session_state.editor_run_id}_"
+                                    f"{index}"
+                                ),
+                                use_container_width=True,
+                            )
+
+                        if accept_clicked:
+                            try:
+                                with st.spinner(
+                                    "Applying and saving this accepted suggestion..."
+                                ):
+                                    save_accepted_editor_suggestion(
+                                        index,
+                                        suggestion,
+                                    )
+                                st.success(
+                                    "Accepted suggestion applied and saved. "
+                                    "CV Maker will use this updated CV."
                                 )
+                                st.rerun()
+                            except Exception as error:
+                                st.error(f"Could not apply suggestion: {error}")
 
-                            if skipped:
+                        if revise_clicked:
+                            st.session_state.editor_revising_index = index
+                            st.rerun()
 
-                                st.warning(
-                                    "Some suggestions could not be "
-                                    "automatically applied:"
-                                )
-
-                                for message in skipped:
-                                    st.write(f"- {message}")
-
-                    except Exception as error:
-
-                        st.error(
-                            f"Could not apply suggestions: {error}"
-                        )
+                        if reject_clicked:
+                            st.session_state.editor_suggestion_status[
+                                index
+                            ] = "rejected"
+                            st.rerun()
 
             # --------------------------------------------------
             # SAVE STATUS
@@ -878,7 +827,8 @@ elif page == "Job Matcher":
 
     st.title("Job Description Matcher")
 
-    if require_cv():
+    cv_data = require_cv()
+    if cv_data is not None:
 
         job_description = st.text_area(
             "Paste the job description",
@@ -907,7 +857,7 @@ elif page == "Job Matcher":
                     ):
 
                         result = match_cv_to_job(
-                            st.session_state.cv_data,
+                            cv_data,
                             job_description,
                             st.session_state.raw_cv,
                         )
@@ -938,7 +888,8 @@ elif page == "CV Maker":
         "content, request revisions, and approve the final documents."
     )
 
-    if require_cv():
+    cv_data = require_cv()
+    if cv_data is not None:
 
         # --------------------------------------------------
         # START NEW CV WORKFLOW
@@ -963,12 +914,25 @@ elif page == "CV Maker":
                     ):
 
                         workflow = start_cv_approval(
-                            st.session_state.cv_data
+                            cv_data,
+                            st.session_state.raw_cv,
                         )
 
-                    st.session_state.approval_thread_id = (
-                        workflow["thread_id"]
-                    )
+                        enriched_cv = workflow["cv_data"]
+                        if (
+                            enriched_cv.model_dump(mode="json")
+                            != cv_data.model_dump(mode="json")
+                        ):
+                            st.session_state.cv_id = save_cv(
+                                enriched_cv,
+                                st.session_state.raw_cv or "",
+                            )
+                            st.session_state.cv_data = enriched_cv
+                            reset_editor_state()
+
+                        st.session_state.approval_thread_id = (
+                            workflow["thread_id"]
+                        )
 
                     st.session_state.approval_result = (
                         workflow["result"]

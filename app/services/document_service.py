@@ -1,6 +1,6 @@
 from pathlib import Path
 
-import fitz
+import pymupdf
 from docx import Document
 
 
@@ -11,7 +11,7 @@ def extract_text_from_pdf(file_path: str) -> str:
 
     text_parts = []
 
-    with fitz.open(file_path) as pdf:
+    with pymupdf.open(file_path) as pdf:
 
         if pdf.is_encrypted:
             raise ValueError("Encrypted PDFs are not supported.")

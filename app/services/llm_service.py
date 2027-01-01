@@ -1,50 +1,45 @@
 import os
+import random
+import time
+from functools import lru_cache
 
-from pydantic import BaseModel
 from dotenv import load_dotenv
 from google import genai
-from google.genai import types, errors
-import time
-import random
-
-
+from google.genai import errors, types
+from pydantic import BaseModel
 
 # Load environment variables
 load_dotenv()
 
 
-# Get configuration
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-GEMINI_MODEL = os.getenv(
-    "GEMINI_MODEL",
-    "gemini-3.5-flash-lite"
-)
+@lru_cache(maxsize=1)
+def _client_for_key(api_key: str) -> genai.Client:
+    return genai.Client(api_key=api_key)
 
-
-# Validate API key
-if not GEMINI_API_KEY:
-    raise ValueError(
-        "GEMINI_API_KEY is missing from the environment, .env, "
-        "or Streamlit secrets."
-    )
-
-
-# Initialize Gemini client
-client = genai.Client(
-    api_key=GEMINI_API_KEY
-)
 
 def generate_structured_response(
     prompt: str,
     response_schema: type[BaseModel],
     max_retries: int = 3
 ) -> BaseModel:
+    if max_retries < 1:
+        raise ValueError("max_retries must be at least 1.")
+
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        raise ValueError(
+            "GEMINI_API_KEY is missing from the environment, .env, "
+            "or Streamlit secrets."
+        )
+
+    client = _client_for_key(api_key)
+    model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
     for attempt in range(max_retries):
 
         try:
             response = client.models.generate_content(
-                model=GEMINI_MODEL,
+                model=model,
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     temperature=0.2,

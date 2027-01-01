@@ -17,6 +17,7 @@ from app.services.cv_storage import (
     list_saved_cvs,
     load_cv,
 )
+from app.schemas.cv_schema import CVExtraction
 
 # ============================================================
 # 1. APPLICATION STATE
@@ -24,9 +25,9 @@ from app.services.cv_storage import (
 
 # Holds the structured CV information currently being used.
 # It remains available until the application exits.
-current_cv_data = None
-current_raw_cv = None
-current_cv_id = None
+current_cv_data: CVExtraction | None = None
+current_raw_cv: str | None = None
+current_cv_id: str | None = None
 
 
 # ============================================================
@@ -76,18 +77,18 @@ def display_result(title: str, result):
     )
 
 
-def require_cv():
+def require_cv() -> CVExtraction | None:
     """
     Check whether a CV has already been parsed.
 
-    Returns True if CV data is available, otherwise False.
+    Returns the parsed CV when available.
     """
 
     if current_cv_data is None:
         print("\nPlease parse a CV first using option 1.")
-        return False
+        return None
 
-    return True
+    return current_cv_data
 
 
 # ============================================================
@@ -156,7 +157,8 @@ def handle_parse_cv():
 def handle_edit_cv():
     """Analyze the current CV and display improvement suggestions."""
 
-    if not require_cv():
+    cv_data = require_cv()
+    if cv_data is None:
         return
 
     print("\n========== CV EDITOR ==========")
@@ -164,7 +166,7 @@ def handle_edit_cv():
     try:
         print("\nAnalyzing CV. Please wait...")
 
-        result = edit_cv(current_cv_data)
+        result = edit_cv(cv_data, current_raw_cv)
 
         display_result(
             "CV ANALYSIS AND IMPROVEMENT SUGGESTIONS",
@@ -182,7 +184,8 @@ def handle_edit_cv():
 def handle_job_matching():
     """Compare the current CV against a job description."""
 
-    if not require_cv():
+    cv_data = require_cv()
+    if cv_data is None:
         return
 
     print("\n========== JOB DESCRIPTION MATCHING ==========")
@@ -212,7 +215,7 @@ def handle_job_matching():
         print("\nMatching CV against job description...")
 
         result = match_cv_to_job(
-            current_cv_data,
+            cv_data,
             job_description,
             current_raw_cv,
         )
@@ -236,7 +239,8 @@ def handle_generate_content():
     or creating final documents.
     """
 
-    if not require_cv():
+    cv_data = require_cv()
+    if cv_data is None:
         return
 
     print("\n========== CV CONTENT GENERATION ==========")
@@ -244,7 +248,7 @@ def handle_generate_content():
     try:
         print("\nGenerating CV content. Please wait...")
 
-        result = make_cv(current_cv_data)
+        result = make_cv(cv_data, current_raw_cv)
 
         if not result.get("is_valid", False):
             print("\nCandidate data validation failed.")
@@ -273,13 +277,14 @@ def handle_approved_cv_generation():
     handle revisions, and create final DOCX/PDF files.
     """
 
-    if not require_cv():
+    cv_data = require_cv()
+    if cv_data is None:
         return
 
     print("\n========== CV CREATION WITH APPROVAL ==========")
 
     try:
-        result = make_and_approve_cv(current_cv_data)
+        result = make_and_approve_cv(cv_data, current_raw_cv)
 
         print("\n========== WORKFLOW RESULT ==========")
 

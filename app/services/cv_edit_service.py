@@ -4,22 +4,6 @@ from copy import deepcopy
 from app.schemas.cv_schema import CVExtraction, CVSuggestion
 
 
-def replace_unique_text(
-    text: str,
-    original_text: str,
-    replacement_text: str,
-) -> tuple[str, bool]:
-    """Replace text in the original/raw CV only when it has one exact match."""
-
-    if not text or not original_text or original_text not in text:
-        return text, False
-
-    if text.count(original_text) != 1:
-        return text, False
-
-    return text.replace(original_text, replacement_text, 1), True
-
-
 def apply_cv_suggestions(
     cv_data: CVExtraction,
     suggestions: list[CVSuggestion],

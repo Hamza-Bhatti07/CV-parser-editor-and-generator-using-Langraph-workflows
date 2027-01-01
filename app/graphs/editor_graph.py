@@ -29,15 +29,9 @@ builder.add_edge(
 )
 
 
-# Generate suggestions independently of whether the analysis found issues.
-def route_after_analysis(state: CVEditorState):
-
-    return "generate_suggestions"
-
-
-builder.add_conditional_edges(
+builder.add_edge(
     "analyze_cv",
-    route_after_analysis
+    "generate_suggestions"
 )
 
 
